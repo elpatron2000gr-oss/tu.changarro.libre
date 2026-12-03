@@ -1396,6 +1396,12 @@ export default function App() {
   const [chatOrigen, setChatOrigen] = useState('home')
   const [chatMensajes, setChatMensajes] = useState<any[]>([])
   const [chatTexto, setChatTexto] = useState('')
+  const [chatFoto, setChatFoto] = useState<any>(null)
+  const [chatFotoPreview, setChatFotoPreview] = useState('')
+  const [chatMenuMas, setChatMenuMas] = useState(false)
+  const [chatUrls, setChatUrls] = useState<any>({})
+  const [fotoGrande, setFotoGrande] = useState('')
+  const inputFotoChat = useRef<any>(null)
   const [enviando, setEnviando] = useState(false)
   const [menuChat, setMenuChat] = useState(false)
   const [vista, setVista] = useState('home')
@@ -1590,60 +1596,60 @@ export default function App() {
     setReporteObjetivo(null)
     setReporteEnviado(false)
   }
+
+  async function enviarReporte() {
+    if (!reporteMotivo) { setMensajeReporte('Elegi un motivo'); return }
+    setEnviandoReporte(true)
+    setMensajeReporte('')
+    const motivoFinal = reporteMotivo + (reporteDetalle.trim() ? ': ' + reporteDetalle.trim() : '')
+    const res = await supabase.from('reportes').insert([{
+      reportante_id: userId,
+      publicacion_id: reporteObjetivo.publicacionId || null,
+      usuario_reportado_id: reporteObjetivo.usuarioId || null,
+      motivo: motivoFinal
+    }])
+    setEnviandoReporte(false)
+    if (res.error) { setMensajeReporte('Error: ' + res.error.message); return }
+    setReporteEnviado(true)
+  }
+
+  async function toggleFavorito(pubId: any) {
+    const esFav = favoritos.includes(pubId)
+    if (esFav) {
+      await supabase.from('favoritos').delete().eq('usuario_id', userId).eq('publicacion_id', pubId)
+      setFavoritos(favoritos.filter(id => id !== pubId))
+    } else {
+      await supabase.from('favoritos').insert([{ usuario_id: userId, publicacion_id: pubId }])
+      setFavoritos([...favoritos, pubId])
+    }
+  }
+
+  function animarFav(id: any) {
+    setFavAnim(id)
+    setTimeout(() => setFavAnim(null), 450)
+  }
+
+  async function pedirInsignias(id: any) {
+    const r = await supabase.rpc('insignias_vendedor', { p_vendedor: String(id) })
+    return (!r.error && r.data) ? r.data : null
+  }
+
+  async function abrirDetalle(p: any, origen: string = 'home') {
+    if (p.vendedor_id !== userId) {
+      supabase.from('publicaciones').update({ vistas: (p.vistas || 0) + 1 }).eq('id', p.id).then(()=>{})
+    }
+    setDetalleProducto(p)
+    setDetalleIndex(0)
+    setDetalleVendedor(null)
+    setDetalleInsignias(null)
+    setDetalleOrigen(origen)
+    setVista('detalle')
+    const resVend = await supabase.from('usuarios').select('nombre,ciudad,provincia,nivel_reputacion,avatar_url,bio').eq('id', p.vendedor_id).maybeSingle()
+    if (!resVend.error) setDetalleVendedor(resVend.data)
+    pedirInsignias(p.vendedor_id).then(setDetalleInsignias)
+  }
 // ==== FIN PARTE 2 de 4 - pega la parte 3 justo debajo ====
 // ==== INICIO PARTE 3 de 4 ====
-async function enviarReporte() {
-  if (!reporteMotivo) { setMensajeReporte('Elegi un motivo'); return }
-  setEnviandoReporte(true)
-  setMensajeReporte('')
-  const motivoFinal = reporteMotivo + (reporteDetalle.trim() ? ': ' + reporteDetalle.trim() : '')
-  const res = await supabase.from('reportes').insert([{
-    reportante_id: userId,
-    publicacion_id: reporteObjetivo.publicacionId || null,
-    usuario_reportado_id: reporteObjetivo.usuarioId || null,
-    motivo: motivoFinal
-  }])
-  setEnviandoReporte(false)
-  if (res.error) { setMensajeReporte('Error: ' + res.error.message); return }
-  setReporteEnviado(true)
-}
-
-async function toggleFavorito(pubId: any) {
-  const esFav = favoritos.includes(pubId)
-  if (esFav) {
-    await supabase.from('favoritos').delete().eq('usuario_id', userId).eq('publicacion_id', pubId)
-    setFavoritos(favoritos.filter(id => id !== pubId))
-  } else {
-    await supabase.from('favoritos').insert([{ usuario_id: userId, publicacion_id: pubId }])
-    setFavoritos([...favoritos, pubId])
-  }
-}
-
-function animarFav(id: any) {
-  setFavAnim(id)
-  setTimeout(() => setFavAnim(null), 450)
-}
-
-async function pedirInsignias(id: any) {
-  const r = await supabase.rpc('insignias_vendedor', { p_vendedor: String(id) })
-  return (!r.error && r.data) ? r.data : null
-}
-
-async function abrirDetalle(p: any, origen: string = 'home') {
-  if (p.vendedor_id !== userId) {
-    supabase.from('publicaciones').update({ vistas: (p.vistas || 0) + 1 }).eq('id', p.id).then(()=>{})
-  }
-  setDetalleProducto(p)
-  setDetalleIndex(0)
-  setDetalleVendedor(null)
-  setDetalleInsignias(null)
-  setDetalleOrigen(origen)
-  setVista('detalle')
-  const resVend = await supabase.from('usuarios').select('nombre,ciudad,provincia,nivel_reputacion,avatar_url,bio').eq('id', p.vendedor_id).maybeSingle()
-  if (!resVend.error) setDetalleVendedor(resVend.data)
-  pedirInsignias(p.vendedor_id).then(setDetalleInsignias)
-}
-
 async function abrirChat(p: any, otroUsuarioId: any, origen: string = 'home', nombreOtro: string = '') {
   if (otroUsuarioId === userId) return
   setChatProducto(p)
@@ -1661,6 +1667,7 @@ async function abrirChat(p: any, otroUsuarioId: any, origen: string = 'home', no
   const res = await consulta.or(filtro).order('fecha', { ascending: true })
   if (!res.error) {
     setChatMensajes(res.data)
+    cargarUrlsChat(res.data)
     if (p.esBusqueda) {
       await supabase.rpc('marcar_mensajes_leidos_busqueda', { p_busqueda: String(p.busqueda_id), p_otro: String(otroUsuarioId) })
     } else {
@@ -1782,15 +1789,64 @@ async function enviarOferta() {
   abrirChat(pub, pub.vendedor_id, 'detalle', detalleVendedor?.nombre || '')
 }
 
+async function cargarUrlsChat(lista: any[]) {
+  const rutas = (lista || []).filter((m:any) => m.imagen).map((m:any) => m.imagen)
+  if (rutas.length === 0) return
+  const r = await supabase.storage.from('chat').createSignedUrls(rutas, 3600)
+  if (!r.error && r.data) {
+    const mapa: any = {}
+    r.data.forEach((x:any) => { if (x.signedUrl) mapa[x.path] = x.signedUrl })
+    setChatUrls((u:any) => ({ ...u, ...mapa }))
+  }
+}
+
+function elegirFotoChat(e: any) {
+  const f = e.target.files && e.target.files[0]
+  e.target.value = ''
+  if (!f) return
+  if (f.type && f.type.indexOf('image/') !== 0) { window.alert('Elegí una imagen'); return }
+  if (f.size > 20 * 1024 * 1024) { window.alert('La imagen es demasiado pesada'); return }
+  if (chatFotoPreview) URL.revokeObjectURL(chatFotoPreview)
+  setChatFoto(f)
+  setChatFotoPreview(URL.createObjectURL(f))
+}
+
+function quitarFotoChat() {
+  if (chatFotoPreview) URL.revokeObjectURL(chatFotoPreview)
+  setChatFoto(null)
+  setChatFotoPreview('')
+}
+
 async function enviarMensaje() {
-  if (!chatTexto.trim()) return
+  if (!chatTexto.trim() && !chatFoto) return
   setEnviando(true)
-  const filaChat: any = { emisor_id: userId, receptor_id: chatOtroUsuario, contenido: chatTexto }
+  let rutaImagen = ''
+  if (chatFoto) {
+    const optimizada = await comprimirImagen(chatFoto, 1280, 0.8)
+    const nueva = optimizada !== chatFoto
+    const ext = nueva ? 'jpg' : (chatFoto.name.split('.').pop() || 'jpg')
+    const ruta = 'm-' + userId + '-' + Date.now() + '-' + Math.floor(Math.random() * 100000) + '.' + ext
+    const sub = await supabase.storage.from('chat').upload(ruta, optimizada, { contentType: optimizada.type || 'image/jpeg', cacheControl: '3600' })
+    if (sub.error) { setEnviando(false); window.alert('No se pudo subir la foto: ' + sub.error.message); return }
+    rutaImagen = ruta
+  }
+  const filaChat: any = { emisor_id: userId, receptor_id: chatOtroUsuario, contenido: chatTexto.trim() }
+  if (rutaImagen) filaChat.imagen = rutaImagen
   if (chatProducto.esBusqueda) filaChat.busqueda_id = chatProducto.busqueda_id
   else filaChat.publicacion_id = chatProducto.id
   const res = await supabase.from('mensajes').insert([filaChat]).select().single()
   setEnviando(false)
-  if (!res.error) { setChatMensajes([...chatMensajes, res.data]); setChatTexto('') }
+  if (!res.error) {
+    if (rutaImagen) {
+      const firmada = await supabase.storage.from('chat').createSignedUrl(rutaImagen, 3600)
+      if (firmada.data) setChatUrls((u:any) => ({ ...u, [rutaImagen]: firmada.data.signedUrl }))
+    }
+    setChatMensajes([...chatMensajes, res.data])
+    setChatTexto('')
+    quitarFotoChat()
+  } else {
+    window.alert('No se pudo enviar: ' + res.error.message)
+  }
 }
 
 function handleFotos(e: any) {
@@ -2527,24 +2583,55 @@ if (vista === 'chat' && chatProducto) {
       <div style={{ flex:1, padding:'18px', overflowY:'auto', display:'flex', flexDirection:'column', gap:10, minHeight:400 }}>
         {chatMensajes.length===0&&(
           <div style={{ textAlign:'center', padding:'40px 20px', color:T.muted, fontSize:13, lineHeight:1.6 }}>
-            Escribí el primer mensaje.<br />Para coordinar la entrega, tocá el pin de abajo y elegí un punto de encuentro seguro.
+            Escribí el primer mensaje.<br />Con el + de abajo podés mandar fotos o elegir un punto de encuentro seguro.
           </div>
         )}
         {chatMensajes.map(m=>(
           <div key={m.id} style={{ maxWidth:'80%', alignSelf:m.emisor_id===userId?'flex-end':'flex-start' }}>
-            <div style={{ background:m.emisor_id===userId?T.gold:T.s2, color:m.emisor_id===userId?'#0a0a0a':T.text, padding:'10px 14px', borderRadius:14, fontSize:14 }}>
-              {m.contenido}
-            </div>
+            {m.imagen && (
+              chatUrls[m.imagen]
+                ? <Img src={chatUrls[m.imagen]} onClick={()=>setFotoGrande(chatUrls[m.imagen])} style={{ display:'block', width:220, maxWidth:'100%', borderRadius:14, cursor:'pointer', marginBottom: m.contenido ? 6 : 0, background:T.s2, marginLeft: m.emisor_id===userId ? 'auto' : 0 }} />
+                : <Skel w={220} h={160} r={14} style={{ marginBottom: m.contenido ? 6 : 0, marginLeft: m.emisor_id===userId ? 'auto' : 0 }} />
+            )}
+            {m.contenido ? (
+              <div style={{ background:m.emisor_id===userId?T.gold:T.s2, color:m.emisor_id===userId?'#0a0a0a':T.text, padding:'10px 14px', borderRadius:14, fontSize:14, wordBreak:'break-word' }}>
+                {m.contenido}
+              </div>
+            ) : null}
             <div style={{ fontSize:10, color:T.muted, marginTop:4, textAlign:m.emisor_id===userId?'right':'left' }}>
               {tiempoTranscurrido(m.fecha)}
             </div>
           </div>
         ))}
       </div>
-      <div style={{ padding:'16px 18px', borderTop:'1px solid '+T.border, display:'flex', gap:10, alignItems:'center' }}>
-        <button onClick={()=>setEncuentroAbierto(true)} aria-label="Punto de encuentro seguro" style={{ width:44, height:44, borderRadius:'50%', border:'1px solid '+T.border2, background:'transparent', color:T.text, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', padding:0, flexShrink:0 }}>
-          <IconoUbicacion size={18} />
-        </button>
+      {chatFotoPreview && (
+        <div style={{ padding:'12px 18px 0', borderTop:'1px solid '+T.border }}>
+          <div style={{ position:'relative', display:'inline-block' }}>
+            <img src={chatFotoPreview} alt="" style={{ width:76, height:76, objectFit:'cover', borderRadius:12, display:'block' }} />
+            <button onClick={quitarFotoChat} aria-label="Quitar foto" style={{ position:'absolute', top:-7, right:-7, width:24, height:24, borderRadius:'50%', border:'none', background:T.text, color:T.bg, fontSize:14, fontWeight:700, cursor:'pointer', padding:0, lineHeight:1 }}>×</button>
+          </div>
+        </div>
+      )}
+      <input ref={inputFotoChat} type="file" accept="image/*" onChange={elegirFotoChat} style={{ display:'none' }} />
+      <div style={{ padding:'16px 18px', borderTop: chatFotoPreview ? 'none' : '1px solid '+T.border, display:'flex', gap:10, alignItems:'center' }}>
+        <div style={{ position:'relative', flexShrink:0 }}>
+          <button onClick={()=>setChatMenuMas(!chatMenuMas)} aria-label="Adjuntar" style={{ width:44, height:44, borderRadius:'50%', border:'1px solid '+T.border2, background:'transparent', color:T.text, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', padding:0, fontSize:26, fontWeight:300, lineHeight:1, fontFamily:T.font }}>
+            +
+          </button>
+          {chatMenuMas && (
+            <>
+              <div onClick={()=>setChatMenuMas(false)} style={{ position:'fixed', inset:0, zIndex:65 }} />
+              <div className="tcl-modal-panel" style={{ position:'absolute', bottom:54, left:0, background:T.s1, border:'1px solid '+T.border2, borderRadius:14, minWidth:230, overflow:'hidden', zIndex:70 }}>
+                <button onClick={()=>{ setChatMenuMas(false); if (inputFotoChat.current) inputFotoChat.current.click() }} style={{ width:'100%', textAlign:'left', padding:'14px 16px', background:'none', border:'none', borderBottom:'1px solid '+T.border, color:T.text, fontSize:14, cursor:'pointer', fontFamily:T.font }}>
+                  Foto o imagen
+                </button>
+                <button onClick={()=>{ setChatMenuMas(false); setEncuentroAbierto(true) }} style={{ width:'100%', textAlign:'left', padding:'14px 16px', background:'none', border:'none', color:T.text, fontSize:14, cursor:'pointer', fontFamily:T.font }}>
+                  Punto de encuentro seguro
+                </button>
+              </div>
+            </>
+          )}
+        </div>
         <input value={chatTexto} onChange={e=>setChatTexto(e.target.value)} onKeyDown={e=>e.key==='Enter'&&enviarMensaje()} placeholder="Escribi tu mensaje"
           style={{ flex:1, padding:'12px 16px', borderRadius:24, border:'1px solid '+T.border2, background:T.s2, color:T.text, fontSize:14, outline:'none', fontFamily:T.font }}
         />
@@ -2558,6 +2645,11 @@ if (vista === 'chat' && chatProducto) {
         onProponer={(texto: string)=>{ setChatTexto(texto); setEncuentroAbierto(false) }}
         onCerrar={()=>setEncuentroAbierto(false)}
       />
+      {fotoGrande && (
+        <div className="tcl-modal-fondo" onClick={()=>setFotoGrande('')} style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.92)', zIndex:120, display:'flex', alignItems:'center', justifyContent:'center', padding:16 }}>
+          <img src={fotoGrande} alt="" style={{ maxWidth:'100%', maxHeight:'90vh', borderRadius:8 }} />
+        </div>
+      )}
       {modales}
     </div>
   )
@@ -2613,7 +2705,7 @@ if (vista === 'mensajes') {
                   {c.producto?.esBusqueda ? 'Pedido: ' : ''}{c.producto?.titulo || 'Publicacion eliminada'}
                 </div>
                 <div style={{ fontSize:13, color: convSinLeer ? T.text : T.muted, fontWeight: convSinLeer ? 600 : 400, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
-                  {yoEscribi ? 'Vos: ' : ''}{c.contenido}
+                  {yoEscribi ? 'Vos: ' : ''}{c.contenido || (c.imagen ? 'Foto' : '')}
                 </div>
               </div>
               {convSinLeer && <div style={{ width:9, height:9, borderRadius:'50%', background:T.gold, flexShrink:0 }} />}
