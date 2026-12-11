@@ -779,8 +779,7 @@ function ModalNuevaBusqueda({ abierto, titulo, setTitulo, desc, setDesc, categor
     </div>
   )
 }
-// ==== FIN PARTE 1 de 4 - pega la parte 2 justo debajo ====
-// ==== INICIO PARTE 2 de 4 ====
+
 function ModalResponderBusqueda({ busqueda, pubs, cargando, seleccion, setSeleccion, texto, setTexto, enviando, mensaje, onEnviar, onCerrar }: any) {
   if (!busqueda) return null
   return (
@@ -830,7 +829,8 @@ function ModalResponderBusqueda({ busqueda, pubs, cargando, seleccion, setSelecc
     </div>
   )
 }
-
+// ==== FIN PARTE 1 de 4 - pega la parte 2 justo debajo ====
+// ==== INICIO PARTE 2 de 4 ====
 const LUGARES_SEGUROS = [
   { clave:'comisaria', titulo:'Frente a una comisaría', consulta:'comisaría', propuesta:'frente a una comisaría' },
   { clave:'estacion', titulo:'Estación de servicio', consulta:'estación de servicio', propuesta:'en una estación de servicio' },
@@ -878,6 +878,56 @@ function ModalEncuentro({ abierto, ciudad, onProponer, onCerrar }: any) {
         <button onClick={onCerrar} style={{ width:'100%', marginTop:12, padding:'13px', borderRadius:14, border:'1px solid '+T.border2, background:'transparent', color:T.text, fontWeight:700, fontSize:14, cursor:'pointer', fontFamily:T.font }}>
           Cerrar
         </button>
+      </div>
+    </div>
+  )
+}
+
+function TarjetaProducto({ p, indice, esFav, animar, onAbrir, onFav }: any) {
+  return (
+    <div className="tcl-tarjeta tcl-aparece" onClick={onAbrir} style={{ cursor:'pointer', minWidth:0, animationDelay: (Math.min(indice || 0, 8) * 40) + 'ms' }}>
+      <div style={{ position:'relative', borderRadius:14, overflow:'hidden', background:T.s2 }}>
+        {p.foto_url
+          ? <Img src={p.foto_url} alt={p.titulo} style={{ width:'100%', aspectRatio:'1 / 1', objectFit:'cover', display:'block' }} />
+          : p.video_url
+            ? <video src={p.video_url + '#t=0.1'} preload="metadata" muted playsInline style={{ width:'100%', aspectRatio:'1 / 1', objectFit:'cover', display:'block', background:'#000' }} />
+            : <div style={{ width:'100%', aspectRatio:'1 / 1', display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, color:T.muted, fontWeight:600, letterSpacing:'0.08em', textAlign:'center', padding:6, boxSizing:'border-box' }}>{p.categoria?.toUpperCase()}</div>
+        }
+        {p.video_url && (
+          <div style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', width:36, height:36, borderRadius:'50%', background:'rgba(0,0,0,0.5)', display:'flex', alignItems:'center', justifyContent:'center', paddingLeft:2, pointerEvents:'none' }}>
+            <IconoPlay size={16} />
+          </div>
+        )}
+        {p.fotos_extra_urls && p.fotos_extra_urls.length > 0 && (
+          <div style={{ position:'absolute', bottom:8, left:8, background:'rgba(0,0,0,0.55)', color:'#fff', fontSize:10, fontWeight:600, padding:'3px 8px', borderRadius:20 }}>
+            +{p.fotos_extra_urls.length}
+          </div>
+        )}
+        {p.vendida && (
+          <div style={{ position:'absolute', inset:0, background:'rgba(0,0,0,0.55)', display:'flex', alignItems:'center', justifyContent:'center', color:'#fff', fontSize:12, fontWeight:700, letterSpacing:'0.18em', pointerEvents:'none' }}>
+            VENDIDO
+          </div>
+        )}
+        <button onClick={(e:any)=>{ e.stopPropagation(); onFav() }} style={{
+          position:'absolute', top:8, right:8, width:32, height:32, borderRadius:'50%', border:'none', padding:0,
+          background:'rgba(0,0,0,0.45)', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer'
+        }}>
+          <IconoCorazon activo={esFav} size={16} animar={animar} />
+        </button>
+      </div>
+      <div style={{ padding:'9px 2px 0' }}>
+        <div style={{ fontWeight:500, fontSize:13, lineHeight:1.3, color:T.text, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{p.titulo}</div>
+        <div style={{ color:T.text, fontWeight:700, fontSize:16, marginTop:3, letterSpacing:'-0.01em' }}>${Number(p.precio).toLocaleString('es-AR')}</div>
+        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:6, fontSize:10, color:T.muted, marginTop:4 }}>
+          {p.ubicacion_vendedor
+            ? <span style={{ display:'flex', alignItems:'center', gap:3, minWidth:0 }}>
+                <IconoUbicacion size={11} />
+                <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{p.ubicacion_vendedor}</span>
+              </span>
+            : <span />
+          }
+          <span style={{ flexShrink:0 }}>{tiempoTranscurrido(p.fecha_publicacion)}</span>
+        </div>
       </div>
     </div>
   )
@@ -1402,6 +1452,7 @@ export default function App() {
   const [chatUrls, setChatUrls] = useState<any>({})
   const [fotoGrande, setFotoGrande] = useState('')
   const inputFotoChat = useRef<any>(null)
+  const estadoRealtime = useRef<any>({})
   const [enviando, setEnviando] = useState(false)
   const [menuChat, setMenuChat] = useState(false)
   const [vista, setVista] = useState('home')
@@ -1507,6 +1558,44 @@ export default function App() {
     window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank')
   }
 
+  useEffect(() => {
+    if (!userId) return
+    const canal = supabase
+      .channel('mensajes-' + userId)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mensajes', filter: 'receptor_id=eq.' + userId },
+        (payload: any) => { recibirMensaje(payload.new) })
+      .subscribe()
+    return () => { supabase.removeChannel(canal) }
+  }, [userId])
+
+  useEffect(() => {
+    if (vista !== 'chat') return
+    const espera = setTimeout(() => { window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }) }, 60)
+    return () => clearTimeout(espera)
+  }, [chatMensajes.length, vista])
+
+  async function recibirMensaje(m: any) {
+    if (!m) return
+    const est = estadoRealtime.current || {}
+    const cp = est.chatProducto
+    const mismoContexto = !!cp && (cp.esBusqueda
+      ? (m.busqueda_id && String(m.busqueda_id) === String(cp.busqueda_id))
+      : (m.publicacion_id && String(m.publicacion_id) === String(cp.id)))
+    if (est.vista === 'chat' && mismoContexto && String(m.emisor_id) === String(est.chatOtroUsuario)) {
+      setChatMensajes((prev: any[]) => prev.some((x:any) => x.id === m.id) ? prev : [...prev, m])
+      if (m.imagen) cargarUrlsChat([m])
+      if (cp.esBusqueda) {
+        await supabase.rpc('marcar_mensajes_leidos_busqueda', { p_busqueda: String(cp.busqueda_id), p_otro: String(m.emisor_id) })
+      } else {
+        await supabase.rpc('marcar_mensajes_leidos', { p_pub: String(cp.id), p_otro: String(m.emisor_id) })
+      }
+      cargarSinLeer()
+      return
+    }
+    cargarSinLeer()
+    if (est.vista === 'mensajes') abrirBandejaMensajes()
+  }
+
   async function cargarSinLeer(uid?: any) {
     const id = uid || userId
     if (!id) return
@@ -1591,65 +1680,65 @@ export default function App() {
     setMensajeReporte('')
     setReporteEnviado(false)
   }
-
-  function cerrarReporte() {
-    setReporteObjetivo(null)
-    setReporteEnviado(false)
-  }
-
-  async function enviarReporte() {
-    if (!reporteMotivo) { setMensajeReporte('Elegi un motivo'); return }
-    setEnviandoReporte(true)
-    setMensajeReporte('')
-    const motivoFinal = reporteMotivo + (reporteDetalle.trim() ? ': ' + reporteDetalle.trim() : '')
-    const res = await supabase.from('reportes').insert([{
-      reportante_id: userId,
-      publicacion_id: reporteObjetivo.publicacionId || null,
-      usuario_reportado_id: reporteObjetivo.usuarioId || null,
-      motivo: motivoFinal
-    }])
-    setEnviandoReporte(false)
-    if (res.error) { setMensajeReporte('Error: ' + res.error.message); return }
-    setReporteEnviado(true)
-  }
-
-  async function toggleFavorito(pubId: any) {
-    const esFav = favoritos.includes(pubId)
-    if (esFav) {
-      await supabase.from('favoritos').delete().eq('usuario_id', userId).eq('publicacion_id', pubId)
-      setFavoritos(favoritos.filter(id => id !== pubId))
-    } else {
-      await supabase.from('favoritos').insert([{ usuario_id: userId, publicacion_id: pubId }])
-      setFavoritos([...favoritos, pubId])
-    }
-  }
-
-  function animarFav(id: any) {
-    setFavAnim(id)
-    setTimeout(() => setFavAnim(null), 450)
-  }
-
-  async function pedirInsignias(id: any) {
-    const r = await supabase.rpc('insignias_vendedor', { p_vendedor: String(id) })
-    return (!r.error && r.data) ? r.data : null
-  }
-
-  async function abrirDetalle(p: any, origen: string = 'home') {
-    if (p.vendedor_id !== userId) {
-      supabase.from('publicaciones').update({ vistas: (p.vistas || 0) + 1 }).eq('id', p.id).then(()=>{})
-    }
-    setDetalleProducto(p)
-    setDetalleIndex(0)
-    setDetalleVendedor(null)
-    setDetalleInsignias(null)
-    setDetalleOrigen(origen)
-    setVista('detalle')
-    const resVend = await supabase.from('usuarios').select('nombre,ciudad,provincia,nivel_reputacion,avatar_url,bio').eq('id', p.vendedor_id).maybeSingle()
-    if (!resVend.error) setDetalleVendedor(resVend.data)
-    pedirInsignias(p.vendedor_id).then(setDetalleInsignias)
-  }
 // ==== FIN PARTE 2 de 4 - pega la parte 3 justo debajo ====
 // ==== INICIO PARTE 3 de 4 ====
+function cerrarReporte() {
+  setReporteObjetivo(null)
+  setReporteEnviado(false)
+}
+
+async function enviarReporte() {
+  if (!reporteMotivo) { setMensajeReporte('Elegi un motivo'); return }
+  setEnviandoReporte(true)
+  setMensajeReporte('')
+  const motivoFinal = reporteMotivo + (reporteDetalle.trim() ? ': ' + reporteDetalle.trim() : '')
+  const res = await supabase.from('reportes').insert([{
+    reportante_id: userId,
+    publicacion_id: reporteObjetivo.publicacionId || null,
+    usuario_reportado_id: reporteObjetivo.usuarioId || null,
+    motivo: motivoFinal
+  }])
+  setEnviandoReporte(false)
+  if (res.error) { setMensajeReporte('Error: ' + res.error.message); return }
+  setReporteEnviado(true)
+}
+
+async function toggleFavorito(pubId: any) {
+  const esFav = favoritos.includes(pubId)
+  if (esFav) {
+    await supabase.from('favoritos').delete().eq('usuario_id', userId).eq('publicacion_id', pubId)
+    setFavoritos(favoritos.filter(id => id !== pubId))
+  } else {
+    await supabase.from('favoritos').insert([{ usuario_id: userId, publicacion_id: pubId }])
+    setFavoritos([...favoritos, pubId])
+  }
+}
+
+function animarFav(id: any) {
+  setFavAnim(id)
+  setTimeout(() => setFavAnim(null), 450)
+}
+
+async function pedirInsignias(id: any) {
+  const r = await supabase.rpc('insignias_vendedor', { p_vendedor: String(id) })
+  return (!r.error && r.data) ? r.data : null
+}
+
+async function abrirDetalle(p: any, origen: string = 'home') {
+  if (p.vendedor_id !== userId) {
+    supabase.from('publicaciones').update({ vistas: (p.vistas || 0) + 1 }).eq('id', p.id).then(()=>{})
+  }
+  setDetalleProducto(p)
+  setDetalleIndex(0)
+  setDetalleVendedor(null)
+  setDetalleInsignias(null)
+  setDetalleOrigen(origen)
+  setVista('detalle')
+  const resVend = await supabase.from('usuarios').select('nombre,ciudad,provincia,nivel_reputacion,avatar_url,bio').eq('id', p.vendedor_id).maybeSingle()
+  if (!resVend.error) setDetalleVendedor(resVend.data)
+  pedirInsignias(p.vendedor_id).then(setDetalleInsignias)
+}
+
 async function abrirChat(p: any, otroUsuarioId: any, origen: string = 'home', nombreOtro: string = '') {
   if (otroUsuarioId === userId) return
   setChatProducto(p)
@@ -1960,6 +2049,11 @@ async function abrirPerfil() {
   if (!resPublicaciones.error) setMisPublicaciones(resPublicaciones.data)
 }
 
+function abrirFavoritos() {
+  setVista('favoritos')
+  cargarProductos()
+}
+
 async function abrirPanel() {
   setPanelResenas(null)
   setVista('panel')
@@ -2235,6 +2329,7 @@ function limpiarFiltros() {
 }
 
 T = isDarkMode ? DARK : LIGHT
+estadoRealtime.current = { vista: vista, chatProducto: chatProducto, chatOtroUsuario: chatOtroUsuario }
 
 const modales = (
   <>
@@ -2348,6 +2443,36 @@ if (vista === 'detalle' && detalleProducto) {
       insignias={detalleInsignias}
       modales={modales}
     />
+  )
+}
+
+if (vista === 'favoritos') {
+  const lista = productos.filter((x:any) => favoritos.includes(x.id) && !bloqueados.map(String).includes(String(x.vendedor_id)))
+  return (
+    <div key="favoritos" className="tcl-pantalla" style={{ minHeight:'100vh', background:T.bg, color:T.text, fontFamily:T.font, width:'100vw', maxWidth:430, boxSizing:'border-box', overflowX:'hidden', margin:'0 auto', paddingBottom:100 }}>
+      <link href={FONTS} rel="stylesheet" />
+      <div style={{ display:'flex', alignItems:'center', gap:12, padding:'18px 18px 8px' }}>
+        <BackBtn onClick={()=>setVista('perfil')} />
+        <div style={{ fontSize:18, fontWeight:700, letterSpacing:'-0.01em' }}>Favoritos</div>
+        {lista.length > 0 && <div style={{ fontSize:13, color:T.muted }}>{lista.length}</div>}
+      </div>
+
+      <div style={{ padding:'12px 18px 20px' }}>
+        {lista.length === 0 ? (
+          <EstadoVacio icono={<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />}
+            titulo="Todavía no guardaste favoritos" texto="Tocá el corazón en una publicación para guardarla y encontrarla fácil acá." textoBoton="Explorar publicaciones" onBoton={()=>setVista('home')} />
+        ) : (
+          <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)', gap:'22px 12px' }}>
+            {lista.map((x:any, i:number) => (
+              <TarjetaProducto key={x.id} p={x} indice={i} esFav={true} animar={favAnim === x.id}
+                onAbrir={()=>abrirDetalle(x, 'favoritos')} onFav={()=>{ animarFav(x.id); toggleFavorito(x.id) }} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <BottomNav vista="perfil" setVista={setVista} abrirPerfil={abrirPerfil} abrirBandejaMensajes={abrirBandejaMensajes} sinLeer={sinLeer} />
+    </div>
   )
 }
 
@@ -3023,6 +3148,18 @@ if (vista === 'perfil') {
             <span style={{ color:T.muted }}>{'>'}</span>
           </button>
 
+          <button onClick={abrirFavoritos} style={{
+            width:'100%', background:'none', border:'none', borderBottom:'1px solid '+T.border,
+            padding:'16px 2px', display:'flex', alignItems:'center', justifyContent:'space-between',
+            cursor:'pointer', color:T.text, fontFamily:T.font, fontSize:14, fontWeight:500
+          }}>
+            <span>Favoritos</span>
+            <span style={{ display:'flex', alignItems:'center', gap:10 }}>
+              {favoritos.length > 0 && <span style={{ fontSize:13, color:T.muted, fontWeight:400 }}>{favoritos.length}</span>}
+              <span style={{ color:T.muted }}>{'>'}</span>
+            </span>
+          </button>
+
           <button onClick={abrirPanel} style={{
             width:'100%', background:'none', border:'none', borderBottom:'1px solid '+T.border,
             padding:'16px 2px', display:'flex', alignItems:'center', justifyContent:'space-between',
@@ -3183,46 +3320,8 @@ return (
 
       <div style={{ display:'grid', gridTemplateColumns:'minmax(0,1fr) minmax(0,1fr)', gap:'22px 12px' }}>
         {productosFiltrados.map((p:any, i:number)=>(
-          <div key={p.id} className="tcl-tarjeta tcl-aparece" onClick={()=>abrirDetalle(p,'home')} style={{ cursor:'pointer', minWidth:0, animationDelay: (Math.min(i, 8) * 40) + 'ms' }}>
-            <div style={{ position:'relative', borderRadius:14, overflow:'hidden', background:T.s2 }}>
-              {p.foto_url
-                ? <Img src={p.foto_url} alt={p.titulo} style={{ width:'100%', aspectRatio:'1 / 1', objectFit:'cover', display:'block' }} />
-                : p.video_url
-                  ? <video src={p.video_url + '#t=0.1'} preload="metadata" muted playsInline style={{ width:'100%', aspectRatio:'1 / 1', objectFit:'cover', display:'block', background:'#000' }} />
-                  : <div style={{ width:'100%', aspectRatio:'1 / 1', display:'flex', alignItems:'center', justifyContent:'center', fontSize:10, color:T.muted, fontWeight:600, letterSpacing:'0.08em', textAlign:'center', padding:6, boxSizing:'border-box' }}>{p.categoria?.toUpperCase()}</div>
-              }
-              {p.video_url && (
-                <div style={{ position:'absolute', top:'50%', left:'50%', transform:'translate(-50%,-50%)', width:36, height:36, borderRadius:'50%', background:'rgba(0,0,0,0.5)', display:'flex', alignItems:'center', justifyContent:'center', paddingLeft:2, pointerEvents:'none' }}>
-                  <IconoPlay size={16} />
-                </div>
-              )}
-              {p.fotos_extra_urls && p.fotos_extra_urls.length > 0 && (
-                <div style={{ position:'absolute', bottom:8, left:8, background:'rgba(0,0,0,0.55)', color:'#fff', fontSize:10, fontWeight:600, padding:'3px 8px', borderRadius:20 }}>
-                  +{p.fotos_extra_urls.length}
-                </div>
-              )}
-              <button onClick={(e:any)=>{ e.stopPropagation(); animarFav(p.id); toggleFavorito(p.id) }} style={{
-                position:'absolute', top:8, right:8, width:32, height:32, borderRadius:'50%', border:'none', padding:0,
-                background:'rgba(0,0,0,0.45)', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer'
-              }}>
-                <IconoCorazon activo={favoritos.includes(p.id)} size={16} animar={favAnim === p.id} />
-              </button>
-            </div>
-            <div style={{ padding:'9px 2px 0' }}>
-              <div style={{ fontWeight:500, fontSize:13, lineHeight:1.3, color:T.text, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{p.titulo}</div>
-              <div style={{ color:T.text, fontWeight:700, fontSize:16, marginTop:3, letterSpacing:'-0.01em' }}>${Number(p.precio).toLocaleString('es-AR')}</div>
-              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:6, fontSize:10, color:T.muted, marginTop:4 }}>
-                {p.ubicacion_vendedor
-                  ? <span style={{ display:'flex', alignItems:'center', gap:3, minWidth:0 }}>
-                      <IconoUbicacion size={11} />
-                      <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{p.ubicacion_vendedor}</span>
-                    </span>
-                  : <span />
-                }
-                <span style={{ flexShrink:0 }}>{tiempoTranscurrido(p.fecha_publicacion)}</span>
-              </div>
-            </div>
-          </div>
+          <TarjetaProducto key={p.id} p={p} indice={i} esFav={favoritos.includes(p.id)} animar={favAnim === p.id}
+            onAbrir={()=>abrirDetalle(p,'home')} onFav={()=>{ animarFav(p.id); toggleFavorito(p.id) }} />
         ))}
       </div>
     </div>
