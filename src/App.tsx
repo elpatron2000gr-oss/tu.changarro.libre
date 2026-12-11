@@ -1453,6 +1453,8 @@ export default function App() {
   const [fotoGrande, setFotoGrande] = useState('')
   const inputFotoChat = useRef<any>(null)
   const estadoRealtime = useRef<any>({})
+  const chatMensajesRef = useRef<any[]>([])
+  const [reconexion, setReconexion] = useState(0)
   const [enviando, setEnviando] = useState(false)
   const [menuChat, setMenuChat] = useState(false)
   const [vista, setVista] = useState('home')
@@ -1566,7 +1568,67 @@ export default function App() {
         (payload: any) => { recibirMensaje(payload.new) })
       .subscribe()
     return () => { supabase.removeChannel(canal) }
+  }, [userId, reconexion])
+
+  // En el celular el navegador "duerme" la conexion cuando la app queda en segundo plano.
+  // Al volver, reconectamos y sincronizamos; ademas revisamos cada pocos segundos como respaldo.
+  useEffect(() => {
+    if (!userId) return
+    function alVolver() {
+      if (document.visibilityState && document.visibilityState !== 'visible') return
+      setReconexion((n: number) => n + 1)
+      sincronizar()
+    }
+    document.addEventListener('visibilitychange', alVolver)
+    window.addEventListener('focus', alVolver)
+    window.addEventListener('online', alVolver)
+    const intervalo = setInterval(() => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return
+      sincronizar()
+    }, 8000)
+    return () => {
+      document.removeEventListener('visibilitychange', alVolver)
+      window.removeEventListener('focus', alVolver)
+      window.removeEventListener('online', alVolver)
+      clearInterval(intervalo)
+    }
   }, [userId])
+
+  async function sincronizar() {
+    const est = estadoRealtime.current || {}
+    cargarSinLeer()
+    if (est.vista === 'chat' && est.chatProducto && est.chatOtroUsuario) refrescarChat()
+    else if (est.vista === 'mensajes') abrirBandejaMensajes('silencioso')
+  }
+
+  async function refrescarChat() {
+    const est = estadoRealtime.current || {}
+    const cp = est.chatProducto
+    const otro = est.chatOtroUsuario
+    if (!cp || !otro || !userId) return
+    const filtro =
+      'and(emisor_id.eq.' + userId + ',receptor_id.eq.' + otro + '),' +
+      'and(emisor_id.eq.' + otro + ',receptor_id.eq.' + userId + ')'
+    let consulta: any = supabase.from('mensajes').select('*')
+    consulta = cp.esBusqueda ? consulta.eq('busqueda_id', cp.busqueda_id) : consulta.eq('publicacion_id', cp.id)
+    const res = await consulta.or(filtro).order('fecha', { ascending: true })
+    if (res.error || !res.data) return
+    setChatMensajes((prev: any[]) => {
+      if (prev.length === res.data.length && (prev.length === 0 || prev[prev.length - 1].id === res.data[res.data.length - 1].id)) return prev
+      return res.data
+    })
+    const idsPrevios = new Set((chatMensajesRef.current || []).map((x:any) => x.id))
+    const nuevos = res.data.filter((x:any) => !idsPrevios.has(x.id))
+    if (nuevos.length > 0) {
+      cargarUrlsChat(nuevos)
+      if (cp.esBusqueda) {
+        await supabase.rpc('marcar_mensajes_leidos_busqueda', { p_busqueda: String(cp.busqueda_id), p_otro: String(otro) })
+      } else {
+        await supabase.rpc('marcar_mensajes_leidos', { p_pub: String(cp.id), p_otro: String(otro) })
+      }
+      cargarSinLeer()
+    }
+  }
 
   useEffect(() => {
     if (vista !== 'chat') return
@@ -1638,50 +1700,50 @@ export default function App() {
     }
     return false
   }
-
-  async function confirmarBloqueo() {
-    if (!bloqueoObjetivo) return
-    setBloqueando(true)
-    const ok = await bloquearUsuario(bloqueoObjetivo.usuarioId)
-    setBloqueando(false)
-    setBloqueoObjetivo(null)
-    if (ok) {
-      setVista('home')
-    } else {
-      window.alert('No se pudo bloquear. Intenta de nuevo.')
-    }
-  }
-
-  async function abrirBloqueados() {
-    setVista('bloqueados')
-    setCargandoBloqueados(true)
-    if (bloqueados.length === 0) {
-      setBloqueadosInfo([])
-      setCargandoBloqueados(false)
-      return
-    }
-    const res = await supabase.from('usuarios').select('id,nombre,avatar_url').in('id', bloqueados)
-    setCargandoBloqueados(false)
-    if (!res.error) setBloqueadosInfo(res.data)
-  }
-
-  async function desbloquearUsuario(otroId: any) {
-    const res = await supabase.from('bloqueos').delete().eq('bloqueador_id', userId).eq('bloqueado_id', otroId)
-    if (!res.error) {
-      setBloqueados(bloqueados.filter((id:any) => id !== otroId))
-      setBloqueadosInfo(bloqueadosInfo.filter((u:any) => u.id !== otroId))
-    }
-  }
-
-  function abrirReporte(obj: any) {
-    setReporteObjetivo(obj)
-    setReporteMotivo('')
-    setReporteDetalle('')
-    setMensajeReporte('')
-    setReporteEnviado(false)
-  }
 // ==== FIN PARTE 2 de 4 - pega la parte 3 justo debajo ====
 // ==== INICIO PARTE 3 de 4 ====
+async function confirmarBloqueo() {
+  if (!bloqueoObjetivo) return
+  setBloqueando(true)
+  const ok = await bloquearUsuario(bloqueoObjetivo.usuarioId)
+  setBloqueando(false)
+  setBloqueoObjetivo(null)
+  if (ok) {
+    setVista('home')
+  } else {
+    window.alert('No se pudo bloquear. Intenta de nuevo.')
+  }
+}
+
+async function abrirBloqueados() {
+  setVista('bloqueados')
+  setCargandoBloqueados(true)
+  if (bloqueados.length === 0) {
+    setBloqueadosInfo([])
+    setCargandoBloqueados(false)
+    return
+  }
+  const res = await supabase.from('usuarios').select('id,nombre,avatar_url').in('id', bloqueados)
+  setCargandoBloqueados(false)
+  if (!res.error) setBloqueadosInfo(res.data)
+}
+
+async function desbloquearUsuario(otroId: any) {
+  const res = await supabase.from('bloqueos').delete().eq('bloqueador_id', userId).eq('bloqueado_id', otroId)
+  if (!res.error) {
+    setBloqueados(bloqueados.filter((id:any) => id !== otroId))
+    setBloqueadosInfo(bloqueadosInfo.filter((u:any) => u.id !== otroId))
+  }
+}
+
+function abrirReporte(obj: any) {
+  setReporteObjetivo(obj)
+  setReporteMotivo('')
+  setReporteDetalle('')
+  setMensajeReporte('')
+  setReporteEnviado(false)
+}
+
 function cerrarReporte() {
   setReporteObjetivo(null)
   setReporteEnviado(false)
@@ -2163,14 +2225,17 @@ async function eliminarPublicacion(pubId: any) {
   }
 }
 
-async function abrirBandejaMensajes() {
-  setVista('mensajes')
-  setCargandoMensajes(true)
+async function abrirBandejaMensajes(modo?: any) {
+  const silencioso = modo === 'silencioso'
+  if (!silencioso) {
+    setVista('mensajes')
+    setCargandoMensajes(true)
+  }
   const res = await supabase.from('mensajes')
     .select('*')
     .or('emisor_id.eq.' + userId + ',receptor_id.eq.' + userId)
     .order('fecha', { ascending: false })
-  if (res.error) { setCargandoMensajes(false); return }
+  if (res.error) { if (!silencioso) setCargandoMensajes(false); return }
 
   const vistos = new Set()
   const conversaciones: any[] = []
@@ -2330,6 +2395,7 @@ function limpiarFiltros() {
 
 T = isDarkMode ? DARK : LIGHT
 estadoRealtime.current = { vista: vista, chatProducto: chatProducto, chatOtroUsuario: chatOtroUsuario }
+chatMensajesRef.current = chatMensajes
 
 const modales = (
   <>
