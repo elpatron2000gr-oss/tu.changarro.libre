@@ -829,15 +829,15 @@ function ModalResponderBusqueda({ busqueda, pubs, cargando, seleccion, setSelecc
     </div>
   )
 }
-// ==== FIN PARTE 1 de 4 - pega la parte 2 justo debajo ====
-// ==== INICIO PARTE 2 de 4 ====
+
 const LUGARES_SEGUROS = [
   { clave:'comisaria', titulo:'Frente a una comisaría', consulta:'comisaría', propuesta:'frente a una comisaría' },
   { clave:'estacion', titulo:'Estación de servicio', consulta:'estación de servicio', propuesta:'en una estación de servicio' },
   { clave:'shopping', titulo:'Shopping o centro comercial', consulta:'shopping', propuesta:'en un shopping o centro comercial' },
   { clave:'plaza', titulo:'Plaza o espacio público', consulta:'plaza', propuesta:'en una plaza concurrida' }
 ]
-
+// ==== FIN PARTE 1 de 4 - pega la parte 2 justo debajo ====
+// ==== INICIO PARTE 2 de 4 ====
 const CONSEJOS_SEGUROS = [
   'Encontrate en un lugar público y con gente, mejor de día.',
   'Avisale a alguien de confianza dónde vas y con quién.',
@@ -1395,6 +1395,10 @@ export default function App() {
   const [busqueda, setBusqueda] = useState('')
   const [filtroCiudad, setFiltroCiudad] = useState('')
   const [menuPub, setMenuPub] = useState<any>(null)
+  const [esAdmin, setEsAdmin] = useState(false)
+  const [reportes, setReportes] = useState<any[]>([])
+  const [cargandoReportes, setCargandoReportes] = useState(false)
+  const [actuandoReporte, setActuandoReporte] = useState('')
   const [encuentroAbierto, setEncuentroAbierto] = useState(false)
   const [seccionHome, setSeccionHome] = useState('publicaciones')
   const [busquedas, setBusquedas] = useState<any[]>([])
@@ -1509,6 +1513,11 @@ export default function App() {
   const [reporteEnviado, setReporteEnviado] = useState(false)
 
   async function handleAuth(user: any) {
+    if (user && user.suspendido) {
+      window.alert('Tu cuenta fue suspendida por incumplir las normas de la comunidad. Si creés que es un error, escribinos a ' + EMAIL_SOPORTE + '.')
+      await supabase.auth.signOut()
+      return
+    }
     setUserId(user.id)
     setUserName(user.nombre)
     setAuthed(true)
@@ -1672,13 +1681,14 @@ export default function App() {
     const lista: any[] = res.data || []
     const ids = Array.from(new Set(lista.map((p:any) => p.vendedor_id).filter(Boolean)))
     const mapa: any = {}
+    const suspendidos: any = {}
     if (ids.length > 0) {
-      const resU = await supabase.from('usuarios').select('id,ciudad,provincia').in('id', ids)
+      const resU = await supabase.from('usuarios').select('id,ciudad,provincia,suspendido').in('id', ids)
       if (!resU.error && resU.data) {
-        resU.data.forEach((u:any) => { mapa[u.id] = u.ciudad || u.provincia || '' })
+        resU.data.forEach((u:any) => { mapa[u.id] = u.ciudad || u.provincia || ''; if (u.suspendido) suspendidos[String(u.id)] = true })
       }
     }
-    setProductos(lista.map((p:any) => ({ ...p, ubicacion_vendedor: mapa[p.vendedor_id] || '' })))
+    setProductos(lista.filter((p:any) => !suspendidos[String(p.vendedor_id)]).map((p:any) => ({ ...p, ubicacion_vendedor: mapa[p.vendedor_id] || '' })))
     setCargando(false)
   }
 
@@ -1700,92 +1710,92 @@ export default function App() {
     }
     return false
   }
+
+  async function confirmarBloqueo() {
+    if (!bloqueoObjetivo) return
+    setBloqueando(true)
+    const ok = await bloquearUsuario(bloqueoObjetivo.usuarioId)
+    setBloqueando(false)
+    setBloqueoObjetivo(null)
+    if (ok) {
+      setVista('home')
+    } else {
+      window.alert('No se pudo bloquear. Intenta de nuevo.')
+    }
+  }
+
+  async function abrirBloqueados() {
+    setVista('bloqueados')
+    setCargandoBloqueados(true)
+    if (bloqueados.length === 0) {
+      setBloqueadosInfo([])
+      setCargandoBloqueados(false)
+      return
+    }
+    const res = await supabase.from('usuarios').select('id,nombre,avatar_url').in('id', bloqueados)
+    setCargandoBloqueados(false)
+    if (!res.error) setBloqueadosInfo(res.data)
+  }
+
+  async function desbloquearUsuario(otroId: any) {
+    const res = await supabase.from('bloqueos').delete().eq('bloqueador_id', userId).eq('bloqueado_id', otroId)
+    if (!res.error) {
+      setBloqueados(bloqueados.filter((id:any) => id !== otroId))
+      setBloqueadosInfo(bloqueadosInfo.filter((u:any) => u.id !== otroId))
+    }
+  }
+
+  function abrirReporte(obj: any) {
+    setReporteObjetivo(obj)
+    setReporteMotivo('')
+    setReporteDetalle('')
+    setMensajeReporte('')
+    setReporteEnviado(false)
+  }
+
+  function cerrarReporte() {
+    setReporteObjetivo(null)
+    setReporteEnviado(false)
+  }
+
+  async function enviarReporte() {
+    if (!reporteMotivo) { setMensajeReporte('Elegi un motivo'); return }
+    setEnviandoReporte(true)
+    setMensajeReporte('')
+    const motivoFinal = reporteMotivo + (reporteDetalle.trim() ? ': ' + reporteDetalle.trim() : '')
+    const res = await supabase.from('reportes').insert([{
+      reportante_id: userId,
+      publicacion_id: reporteObjetivo.publicacionId || null,
+      usuario_reportado_id: reporteObjetivo.usuarioId || null,
+      motivo: motivoFinal
+    }])
+    setEnviandoReporte(false)
+    if (res.error) { setMensajeReporte('Error: ' + res.error.message); return }
+    setReporteEnviado(true)
+  }
+
+  async function toggleFavorito(pubId: any) {
+    const esFav = favoritos.includes(pubId)
+    if (esFav) {
+      await supabase.from('favoritos').delete().eq('usuario_id', userId).eq('publicacion_id', pubId)
+      setFavoritos(favoritos.filter(id => id !== pubId))
+    } else {
+      await supabase.from('favoritos').insert([{ usuario_id: userId, publicacion_id: pubId }])
+      setFavoritos([...favoritos, pubId])
+    }
+  }
+
+  function animarFav(id: any) {
+    setFavAnim(id)
+    setTimeout(() => setFavAnim(null), 450)
+  }
+
+  async function pedirInsignias(id: any) {
+    const r = await supabase.rpc('insignias_vendedor', { p_vendedor: String(id) })
+    return (!r.error && r.data) ? r.data : null
+  }
 // ==== FIN PARTE 2 de 4 - pega la parte 3 justo debajo ====
 // ==== INICIO PARTE 3 de 4 ====
-async function confirmarBloqueo() {
-  if (!bloqueoObjetivo) return
-  setBloqueando(true)
-  const ok = await bloquearUsuario(bloqueoObjetivo.usuarioId)
-  setBloqueando(false)
-  setBloqueoObjetivo(null)
-  if (ok) {
-    setVista('home')
-  } else {
-    window.alert('No se pudo bloquear. Intenta de nuevo.')
-  }
-}
-
-async function abrirBloqueados() {
-  setVista('bloqueados')
-  setCargandoBloqueados(true)
-  if (bloqueados.length === 0) {
-    setBloqueadosInfo([])
-    setCargandoBloqueados(false)
-    return
-  }
-  const res = await supabase.from('usuarios').select('id,nombre,avatar_url').in('id', bloqueados)
-  setCargandoBloqueados(false)
-  if (!res.error) setBloqueadosInfo(res.data)
-}
-
-async function desbloquearUsuario(otroId: any) {
-  const res = await supabase.from('bloqueos').delete().eq('bloqueador_id', userId).eq('bloqueado_id', otroId)
-  if (!res.error) {
-    setBloqueados(bloqueados.filter((id:any) => id !== otroId))
-    setBloqueadosInfo(bloqueadosInfo.filter((u:any) => u.id !== otroId))
-  }
-}
-
-function abrirReporte(obj: any) {
-  setReporteObjetivo(obj)
-  setReporteMotivo('')
-  setReporteDetalle('')
-  setMensajeReporte('')
-  setReporteEnviado(false)
-}
-
-function cerrarReporte() {
-  setReporteObjetivo(null)
-  setReporteEnviado(false)
-}
-
-async function enviarReporte() {
-  if (!reporteMotivo) { setMensajeReporte('Elegi un motivo'); return }
-  setEnviandoReporte(true)
-  setMensajeReporte('')
-  const motivoFinal = reporteMotivo + (reporteDetalle.trim() ? ': ' + reporteDetalle.trim() : '')
-  const res = await supabase.from('reportes').insert([{
-    reportante_id: userId,
-    publicacion_id: reporteObjetivo.publicacionId || null,
-    usuario_reportado_id: reporteObjetivo.usuarioId || null,
-    motivo: motivoFinal
-  }])
-  setEnviandoReporte(false)
-  if (res.error) { setMensajeReporte('Error: ' + res.error.message); return }
-  setReporteEnviado(true)
-}
-
-async function toggleFavorito(pubId: any) {
-  const esFav = favoritos.includes(pubId)
-  if (esFav) {
-    await supabase.from('favoritos').delete().eq('usuario_id', userId).eq('publicacion_id', pubId)
-    setFavoritos(favoritos.filter(id => id !== pubId))
-  } else {
-    await supabase.from('favoritos').insert([{ usuario_id: userId, publicacion_id: pubId }])
-    setFavoritos([...favoritos, pubId])
-  }
-}
-
-function animarFav(id: any) {
-  setFavAnim(id)
-  setTimeout(() => setFavAnim(null), 450)
-}
-
-async function pedirInsignias(id: any) {
-  const r = await supabase.rpc('insignias_vendedor', { p_vendedor: String(id) })
-  return (!r.error && r.data) ? r.data : null
-}
-
 async function abrirDetalle(p: any, origen: string = 'home') {
   if (p.vendedor_id !== userId) {
     supabase.from('publicaciones').update({ vistas: (p.vistas || 0) + 1 }).eq('id', p.id).then(()=>{})
@@ -2109,6 +2119,35 @@ async function abrirPerfil() {
   if (!resUsuario.error) setPerfilData(resUsuario.data)
   pedirInsignias(userId).then(setMisInsignias)
   if (!resPublicaciones.error) setMisPublicaciones(resPublicaciones.data)
+}
+
+useEffect(() => {
+  if (!userId) { setEsAdmin(false); return }
+  supabase.rpc('es_admin').then((r: any) => setEsAdmin(!r.error && r.data === true))
+}, [userId])
+
+async function abrirModeracion() {
+  setVista('moderacion')
+  setCargandoReportes(true)
+  const res = await supabase.rpc('admin_listar_reportes')
+  setReportes(!res.error && Array.isArray(res.data) ? res.data : [])
+  setCargandoReportes(false)
+}
+
+async function resolverReporte(r: any, accion: string, textoConfirmar: string) {
+  if (!window.confirm(textoConfirmar)) return
+  setActuandoReporte(String(r.id))
+  const res = await supabase.rpc('admin_resolver_reporte', { p_id: String(r.id), p_accion: accion })
+  setActuandoReporte('')
+  if (res.error) { window.alert('No se pudo completar: ' + res.error.message); return }
+  abrirModeracion()
+  cargarProductos()
+}
+
+async function verPublicacionReportada(r: any) {
+  const res = await supabase.from('publicaciones').select('*').eq('id', r.publicacion_id).maybeSingle()
+  if (!res.data) { window.alert('La publicación ya no existe.'); return }
+  abrirDetalle(res.data, 'moderacion')
 }
 
 function abrirFavoritos() {
@@ -2509,6 +2548,76 @@ if (vista === 'detalle' && detalleProducto) {
       insignias={detalleInsignias}
       modales={modales}
     />
+  )
+}
+
+if (vista === 'moderacion') {
+  const boton = (texto: string, onClick: any, peligro?: boolean, desactivado?: boolean) => (
+    <button key={texto} onClick={onClick} disabled={desactivado} style={{
+      padding:'8px 14px', borderRadius:20, fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:T.font,
+      background:'transparent', border:'1px solid '+(peligro ? T.red : T.border2), color: peligro ? T.red : T.text, opacity: desactivado ? 0.5 : 1
+    }}>
+      {texto}
+    </button>
+  )
+  return (
+    <div key="moderacion" className="tcl-pantalla" style={{ minHeight:'100vh', background:T.bg, color:T.text, fontFamily:T.font, width:'100vw', maxWidth:430, boxSizing:'border-box', overflowX:'hidden', margin:'0 auto', paddingBottom:100 }}>
+      <link href={FONTS} rel="stylesheet" />
+      <div style={{ display:'flex', alignItems:'center', gap:12, padding:'18px 18px 8px' }}>
+        <BackBtn onClick={()=>setVista('configuracion')} />
+        <div style={{ fontSize:18, fontWeight:700, letterSpacing:'-0.01em' }}>Moderación</div>
+        {reportes.length > 0 && <div style={{ fontSize:13, color:T.muted }}>{reportes.length} pendientes</div>}
+      </div>
+
+      <div style={{ padding:'8px 22px 20px' }}>
+        {cargandoReportes && <SkelFilas />}
+
+        {!cargandoReportes && reportes.length === 0 && (
+          <EstadoVacio icono={<><circle cx="12" cy="12" r="9" /><path d="M8 12.5l2.7 2.7L16 9.5" /></>} titulo="No hay reportes pendientes" texto="Cuando alguien reporte una publicación o un usuario, va a aparecer acá." />
+        )}
+
+        {!cargandoReportes && reportes.map((r:any) => {
+          const ocupado = actuandoReporte === String(r.id)
+          const objetivoUsuario = r.usuario_id || (r.publicacion ? r.publicacion.vendedor_id : null)
+          return (
+            <div key={r.id} style={{ padding:'18px 0', borderBottom:'1px solid '+T.border }}>
+              <div style={{ display:'flex', justifyContent:'space-between', gap:10 }}>
+                <div style={{ fontSize:14, fontWeight:600, lineHeight:1.4, wordBreak:'break-word', minWidth:0 }}>{r.motivo}</div>
+                <div style={{ fontSize:11, color:T.muted, flexShrink:0 }}>{tiempoTranscurrido(r.fecha)}</div>
+              </div>
+              <div style={{ fontSize:12, color:T.muted, marginTop:4 }}>Reportado por {r.reportante || 'un usuario'}</div>
+
+              {r.publicacion_id && (
+                <div style={{ display:'flex', alignItems:'center', gap:12, marginTop:12 }}>
+                  {r.publicacion && r.publicacion.foto_url
+                    ? <Img src={r.publicacion.foto_url} style={{ width:52, height:52, borderRadius:10, objectFit:'cover', flexShrink:0 }} />
+                    : <div style={{ width:52, height:52, borderRadius:10, background:T.s2, flexShrink:0 }} />
+                  }
+                  <div style={{ flex:1, minWidth:0 }}>
+                    <div style={{ fontSize:13, fontWeight:500, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{r.publicacion ? r.publicacion.titulo : 'Publicación eliminada'}</div>
+                    {r.publicacion && <div style={{ fontSize:13, fontWeight:700, marginTop:3 }}>${Number(r.publicacion.precio).toLocaleString('es-AR')}</div>}
+                  </div>
+                </div>
+              )}
+
+              {r.usuario && (
+                <div style={{ fontSize:13, color:T.sub, marginTop:12 }}>
+                  Usuario: <span style={{ color:T.text, fontWeight:600 }}>{r.usuario.nombre}</span>{r.usuario.ciudad ? ' - ' + r.usuario.ciudad : ''}{r.usuario.suspendido ? ' (suspendido)' : ''}
+                </div>
+              )}
+
+              <div style={{ display:'flex', flexWrap:'wrap', gap:8, marginTop:14 }}>
+                {boton('Descartar', ()=>resolverReporte(r, 'descartar', '¿Descartar este reporte? No se hace nada con la publicación ni con el usuario.'), false, ocupado)}
+                {r.publicacion && boton('Ver publicación', ()=>verPublicacionReportada(r), false, ocupado)}
+                {objetivoUsuario && boton('Ver usuario', ()=>abrirVendedor(objetivoUsuario), false, ocupado)}
+                {r.publicacion && boton('Borrar publicación', ()=>resolverReporte(r, 'borrar_publicacion', '¿Borrar esta publicación definitivamente?'), true, ocupado)}
+                {objetivoUsuario && boton('Suspender usuario', ()=>resolverReporte(r, 'suspender_usuario', '¿Suspender a este usuario? No va a poder entrar y sus publicaciones dejan de verse.'), true, ocupado)}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -3064,6 +3173,15 @@ if (vista === 'configuracion') {
 
       <div style={{ padding:'14px 22px 20px' }}>
 
+        {esAdmin && (
+          <>
+            {seccion('ADMINISTRACIÓN')}
+            <div style={{ marginBottom:30 }}>
+              <LinkRow label="Moderación de reportes" onClick={abrirModeracion} />
+            </div>
+          </>
+        )}
+
         {seccion('CUENTA')}
         <div style={{ marginBottom:30 }}>
           <LinkRow label="Editar perfil" onClick={abrirEditarPerfil} />
@@ -3414,3 +3532,4 @@ return (
   </div>
 )
 }
+ 
